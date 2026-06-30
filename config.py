@@ -15,8 +15,8 @@ QDRANT_PORT = 6333
 COLLECTION_NAME = "lab24_production"
 
 # --- Embedding (same as Day 18) ---
-EMBEDDING_MODEL = "BAAI/bge-m3"
-EMBEDDING_DIM = 1024
+EMBEDDING_MODEL = "keepitreal/vietnamese-sbert"
+EMBEDDING_DIM = 768
 
 # --- Chunking (same as Day 18) ---
 HIERARCHICAL_PARENT_SIZE = 2048

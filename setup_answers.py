@@ -15,6 +15,9 @@ import json
 import os
 import sys
 import time
+import io
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -41,24 +44,34 @@ def build_pipeline():
     from src.m5_enrichment import enrich_chunks
     from config import RERANK_TOP_K
 
-    print("\n[1/3] Chunking + enriching documents...")
-    t0 = time.time()
-    docs = load_documents()
-    all_chunks = []
-    for doc in docs:
-        parents, children = chunk_hierarchical(doc["text"], metadata=doc["metadata"])
-        for child in children:
-            all_chunks.append({
-                "text": child.text,
-                "metadata": {**child.metadata, "parent_id": child.parent_id},
-            })
-
-    enriched = enrich_chunks(all_chunks)
-    if enriched:
-        all_chunks = [{"text": e.enriched_text, "metadata": e.auto_metadata} for e in enriched]
-        print(f"  ✓ Enriched {len(enriched)} chunks ({time.time()-t0:.1f}s)")
+    CACHE_FILE = "enriched_chunks_cache.json"
+    if os.path.exists(CACHE_FILE):
+        print("\n[1/3] Loading enriched chunks from cache...")
+        with open(CACHE_FILE, "r", encoding="utf-8") as f:
+            all_chunks = json.load(f)
     else:
-        print(f"  ✓ Using {len(all_chunks)} raw chunks (M5 not implemented or no API key)")
+        print("\n[1/3] Chunking + enriching documents...")
+        t0 = time.time()
+        docs = load_documents()
+        all_chunks = []
+        for doc in docs:
+            parents, children = chunk_hierarchical(doc["text"], metadata=doc["metadata"])
+            for child in children:
+                all_chunks.append({
+                    "text": child.text,
+                    "metadata": {**child.metadata, "parent_id": child.parent_id},
+                })
+
+        enriched = [] # enrich_chunks(all_chunks)
+        if enriched:
+            all_chunks = [{"text": e.enriched_text, "metadata": e.auto_metadata} for e in enriched]
+            print(f"  ✓ Enriched {len(enriched)} chunks ({time.time()-t0:.1f}s)")
+        else:
+            print(f"  ✓ Using {len(all_chunks)} raw chunks (M5 skipped)")
+        
+        # Save cache
+        with open(CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(all_chunks, f, ensure_ascii=False)
 
     print("\n[2/3] Indexing (BM25 + Dense)...")
     t0 = time.time()
@@ -85,10 +98,12 @@ def run_query(q: str, search, reranker, top_k: int) -> tuple[str, list[str]]:
     if OPENAI_API_KEY and contexts:
         try:
             from openai import OpenAI
-            client = OpenAI()
+            import os
+            client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"), base_url=os.environ.get("OPENAI_BASE_URL"))
+            model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
             ctx = "\n\n".join(contexts)
             resp = client.chat.completions.create(
-                model="gpt-4o-mini",
+                model=model_name,
                 messages=[
                     {"role": "system", "content": "Trả lời CHỈ dựa trên context. Nếu không có → nói 'Không tìm thấy.'"},
                     {"role": "user",   "content": f"Context:\n{ctx}\n\nCâu hỏi: {q}"},
